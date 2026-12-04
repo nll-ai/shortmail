@@ -82,6 +82,15 @@ export default defineSchema({
     count: v.number(),
   }).index("by_key", ["key"]),
 
+  sendDedupe: defineTable({
+    // "client:{idempotencyKey}" | "fp:{fingerprint}"
+    key: v.string(),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_key", ["key"])
+    .index("by_expiry", ["expiresAt"]),
+
   themeSettings: defineTable({
     ownerId: v.id("users"),
     preset: v.string(),

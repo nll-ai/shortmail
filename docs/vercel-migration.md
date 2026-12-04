@@ -1,12 +1,13 @@
 # Vercel + Convex migration — operations runbook
 
-The new stack (this repo's `app/` directory) runs on **Vercel** (Next.js 16)
+The live stack (this repo's `app/` directory) runs on **Vercel** (Next.js 16)
 with **Convex** as the backend. The canonical hostname is
-`shortmail.nonlinearlabs.ai`. Production DNS has **not** been cut over, so
-that name still reaches the legacy FastAPI app on Modal. The Next.js app
-already trusts HTTPS on that host for a same-host WorkOS callback, and the
-embed snippet uses it. `https://shortmail-gamma.vercel.app` stays up through
-the transition, including for embeds that already point there.
+`https://shortmail.nonlinearlabs.ai` (DNS already CNAME’s to Vercel). The
+app trusts HTTPS on that host for a same-host WorkOS callback, and the
+embed snippet uses it. `https://shortmail-gamma.vercel.app` stays up for
+embeds and callbacks that already point there. The FastAPI/Modal app is
+no longer in this repository; stopping the leftover production Modal app
+is a manual operator step after merge.
 
 ## Deployments
 
@@ -18,7 +19,7 @@ manual `npx convex deploy` to production except in an emergency. See
 | Surface | URL | Backend |
 |---|---|---|
 | Live Vercel production | https://shortmail-gamma.vercel.app | Convex `hallowed-leopard-387` |
-| Canonical hostname | https://shortmail.nonlinearlabs.ai | Still Modal (SQLite volume `shortmail`) until DNS cutover. App code is ready for this host. |
+| Canonical hostname | https://shortmail.nonlinearlabs.ai | Vercel production (Convex `hallowed-leopard-387`) |
 | Per-PR previews | `shortmail-<hash>-eric-mas-projects-a230afd1.vercel.app` and `shortmail-git-<branch>-…` | that branch's Convex preview deployment. See `docs/preview-deployments.md`. |
 
 ## Environment inventory
@@ -99,25 +100,27 @@ curl -X POST "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/dns_records" \
   --json '{"type":"CNAME","name":"shortmail-test","content":"cname.vercel-dns.com","proxied":false,"ttl":1}'
 ```
 
-## Production cutover runbook (NOT executed — Eric's call)
+## Production cutover
 
-App preparation already in git, and not itself a cutover: HTTPS
-`shortmail.nonlinearlabs.ai` is an allowed same-host `/callback`, and embed
-copy uses `https://shortmail.nonlinearlabs.ai/widget.js`. Gamma, project
-previews, and localhost stay allowed. Untrusted hosts still fall back to
-the gamma callback.
+DNS for `shortmail.nonlinearlabs.ai` already points at Vercel
+(`cname.vercel-dns.com`). HTTPS on that host is an allowed same-host
+`/callback`, and embed copy uses
+`https://shortmail.nonlinearlabs.ai/widget.js`. Gamma, project previews,
+and localhost stay allowed. Untrusted hosts still fall back to the gamma
+callback.
 
-Still a separate change, not done here:
+The remaining operator step is stopping the leftover production Modal
+app (not done by git merge, and not run by agents):
 
-1. Add `shortmail.nonlinearlabs.ai` to the Vercel project (Domains tab).
-2. In Cloudflare DNS, change the existing `shortmail` record content to
-   `cname.vercel-dns.com`. Grey-cloud is Vercel's recommendation; if you keep
-   it orange-cloud, SSL/TLS must be **Full (strict)** and
-   `/.well-known/acme-challenge/*` must pass through untouched.
-3. After the new host has soaked, remove `custom_domains` from
-   `deployments/app_deploy.py` and `modal deploy` (retires the Modal serving
-   path). Leave that Modal setting in place until then.
-4. Rollback = revert step 2 (TTL ~300s).
+```bash
+uvx modal app list
+uvx modal app stop shortmail
+```
+
+Confirm the name is `shortmail` in `modal app list` before stopping.
+`https://ericmjl--shortmail-run-app.modal.run` then stops responding.
+DNS on the canonical host is already Vercel, so this does not take down
+`shortmail.nonlinearlabs.ai`.
 
 ## Data migration (already executed on both backends)
 
@@ -127,9 +130,11 @@ data (pulled read-only from the Modal volume): 7 legacy user rows merged to
 6 subject headings, 1 FAQ. Users are **adopted on first login** (matched by
 email or alias; WorkOS id stamped; vanity/isPaid/adminRole preserved).
 
-Re-run at cutover only if the Modal database changed since:
+Re-run only if a leftover Modal SQLite dump is newer than that import:
 `npx convex run migrate:importSqlite "$(cat migration-data.json)"` against
-the prod deployment. Note `migrate.ts` upserts by email — safe to re-run.
+the prod deployment. `migrate.ts` upserts by email — safe to re-run. The
+Python exporter is gone with the FastAPI app; the Convex mutation still
+accepts the JSON payload.
 
 ## Known deltas vs the legacy app
 
@@ -140,10 +145,8 @@ the prod deployment. Note `migrate.ts` upserts by email — safe to re-run.
 - Rate limiting is now real (legacy `RateLimiter` existed but was never
   wired): per-vanity daily send cap 200/day (enforced), per-IP windows
   (advisory).
-- Sender inbox confirmation exists only on the Convex `/api/send` path
-  (Vercel app and `widget.js`). DNS has not been cut over, so
-  `shortmail.nonlinearlabs.ai` still serves the legacy FastAPI app, which
-  accepts a letter without that proof.
+- Sender inbox confirmation exists on the Convex `/api/send` path
+  (Vercel app and `widget.js`).
 - Sign-in stays on the host that started it when that host is
   `shortmail.nonlinearlabs.ai` (HTTPS only), `shortmail-gamma.vercel.app`,
   a `shortmail-*-eric-mas-projects-a230afd1.vercel.app` preview, or
@@ -151,8 +154,7 @@ the prod deployment. Note `migrate.ts` upserts by email — safe to re-run.
   redirect, and it does not change WorkOS, Vercel domains, or DNS.
 - Embedding is script-based (web component), never an iframe. Dashboard and
   embed docs tell owners to load
-  `https://shortmail.nonlinearlabs.ai/widget.js`. Until DNS cutover that
-  URL still hits Modal. Existing embeds of
+  `https://shortmail.nonlinearlabs.ai/widget.js`. Existing embeds of
   `https://shortmail-gamma.vercel.app/widget.js` keep working because gamma
   stays up. Host pages can read what visitors type — owners can restrict
   origins per account.

@@ -19,4 +19,9 @@ GitHub Actions–based Convex deploy was deliberately rejected (closed PR #52).
 Local development uses `npx convex dev` only; it does not replace the Vercel
 deploy path.
 
+The FastAPI app that ran on Modal is no longer in this repository. Do not
+add a Modal deploy workflow, `deployments/app_deploy.py`, or a Python
+send path. Stopping the leftover production Modal app is a manual operator
+step (`uvx modal app stop`), not something agents run.
+
 Operator runbooks: `docs/vercel-migration.md`, `docs/preview-deployments.md`.

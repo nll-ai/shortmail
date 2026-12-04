@@ -32,6 +32,7 @@ import {
   type ProofRecord,
   type StartResult,
 } from "./senderSession";
+import { bindLetterSubmit } from "./letterSubmit";
 const CONVEX_SITE = process.env.WIDGET_CONVEX_SITE_URL ?? "";
 const convexSiteUrl = () => CONVEX_SITE;
 
@@ -877,82 +878,82 @@ class ShortmailWidget extends HTMLElement {
       );
     };
 
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (sendButton.disabled) return;
-      const gap = sendFieldGaps({
-        name: nameField.input.value,
-        email: emailField.input.value,
-        emailValid: emailField.input.validity.valid,
-        subject: select.value,
-        customSubject: customInput.value,
-        message: message.value,
-      });
-      if (gap) {
-        showError(gap);
-        return;
-      }
-      if (honeypot.value !== "") {
-        showError(
-          "A hidden field was filled, so the letter was not sent. Reload the page and try again.",
-        );
-        return;
-      }
-      errorLine.style.display = "none";
-      const step = describeSendStep({
-        email: emailField.input.value,
-        code: codeInput.value,
-        stored: loadProof(storage.store),
-        now: Date.now(),
-      });
-      if (step.kind !== "send") {
+    let sessionSecret = "";
+    bindLetterSubmit({
+      form,
+      sendButton,
+      messageEl: message,
+      sendUrl: `${convexSiteUrl()}/api/send/${encodeURIComponent(cfg.vanityName)}`,
+      validate: () => {
+        const gap = sendFieldGaps({
+          name: nameField.input.value,
+          email: emailField.input.value,
+          emailValid: emailField.input.validity.valid,
+          subject: select.value,
+          customSubject: customInput.value,
+          message: message.value,
+        });
+        if (gap) return gap;
+        if (honeypot.value !== "") {
+          return "A hidden field was filled, so the letter was not sent. Reload the page and try again.";
+        }
+        errorLine.style.display = "none";
+        return null;
+      },
+      beforeSend: async () => {
+        const step = describeSendStep({
+          email: emailField.input.value,
+          code: codeInput.value,
+          stored: loadProof(storage.store),
+          now: Date.now(),
+        });
+        if (step.kind === "send") {
+          sessionSecret = step.sessionSecret;
+          return "send";
+        }
         if (step.kind === "start") await startVerification();
         else showStatus(step.kind === "blocked" ? step.message : VERIFY_COPY.check);
-        return;
-      }
-
-      const body = new URLSearchParams({
-        sender_name: nameField.input.value,
-        sender_email: emailField.input.value,
-        reply_needed: replyNeededValue,
-        subject: select.value,
-        custom_subject: customInput.value,
-        message: message.value,
-        website: honeypot.value,
-        session_secret: step.sessionSecret,
-      });
-
-      sendButton.disabled = true;
-      try {
-        const res = await fetch(`${convexSiteUrl()}/api/send/${encodeURIComponent(cfg.vanityName)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: body.toString(),
-        });
-        if (res.ok) {
-          window.clearInterval(this.verifyPoll);
-          this.loadToken += 1;
-          form.replaceWith(this.successNote());
-          return;
-        }
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        errorLine.textContent =
-          data.error === "daily_cap_exceeded"
-            ? "This person is receiving too many messages today — please try again tomorrow."
-            : data.error === "disposable_email"
-              ? "Please use a non-disposable email address."
-              : data.error === "email_unverified"
-                ? VERIFY_COPY.unconfirmed
-                : data.error === "sender_rate_limited"
-                  ? "You have sent several letters from this address today. Try again tomorrow."
-                  : "Something went wrong — please try again.";
-        errorLine.style.display = "block";
-        sendButton.disabled = false;
-      } catch {
-        errorLine.textContent = "Network error — please try again.";
-        errorLine.style.display = "block";
-        sendButton.disabled = false;
-      }
+        return "defer";
+      },
+      contentFingerprint: () =>
+        [
+          nameField.input.value,
+          emailField.input.value,
+          select.value,
+          customInput.value,
+          message.value,
+          replyNeededValue,
+        ].join("\n"),
+      buildBody: (idempotencyKey) =>
+        new URLSearchParams({
+          sender_name: nameField.input.value,
+          sender_email: emailField.input.value,
+          reply_needed: replyNeededValue,
+          subject: select.value,
+          custom_subject: customInput.value,
+          message: message.value,
+          website: honeypot.value,
+          session_secret: sessionSecret,
+          idempotency_key: idempotencyKey,
+        }),
+      showError,
+      onSuccess: () => {
+        window.clearInterval(this.verifyPoll);
+        this.loadToken += 1;
+        form.replaceWith(this.successNote());
+      },
+      errorMessages: {
+        network: "Network error — please try again.",
+        generic: "Something went wrong — please try again.",
+        byCode: {
+          daily_cap_exceeded:
+            "This person is receiving too many messages today — please try again tomorrow.",
+          disposable_email: "Please use a non-disposable email address.",
+          email_unverified: VERIFY_COPY.unconfirmed,
+          sender_rate_limited:
+            "You have sent several letters from this address today. Try again tomorrow.",
+        },
+      },
     });
 
     this.shadow.appendChild(form);
