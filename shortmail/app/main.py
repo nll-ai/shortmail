@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy.exc import IntegrityError
 import workos
@@ -20,7 +21,6 @@ import workos
 from shortmail.models.application import User, SubjectHeading, FAQ, get_db, engine
 from shortmail.utils import (
     generate_vanity_name,
-    send_email,
     migrate_users_vanity_names,
     ensure_correct_vanity_name,
     get_current_user,
@@ -32,9 +32,68 @@ from typing import Optional
 
 load_dotenv()
 
+NEW_APP_ORIGIN = "https://shortmail.nonlinearlabs.ai"
+LEGACY_VANITY_ALIASES = {
+    "cce87ae9c1d7": "ericmjl",
+}
+
+
+def new_send_location(identifier: str, db: Session) -> str:
+    """
+    Map a legacy send identifier to the Next.js send URL.
+
+    Known hash aliases win first. Then a user row matched by vanity
+    name or by the generated email hash. Unknown identifiers fall
+    back to the new app homepage.
+
+    :param identifier: Path segment from /send/{identifier}.
+    :param db: Database session.
+    :return: Absolute URL on the new app.
+    """
+    key = identifier.strip()
+    alias = LEGACY_VANITY_ALIASES.get(key.lower())
+    if alias:
+        return f"{NEW_APP_ORIGIN}/send/{alias}"
+
+    user = db.query(User).filter(User.vanity_name == key).first()
+    if user is None:
+        for candidate in db.query(User).all():
+            if candidate.email and generate_vanity_name(candidate.email) == key:
+                user = candidate
+                break
+
+    if user is None or not user.vanity_name:
+        return f"{NEW_APP_ORIGIN}/"
+
+    vanity = LEGACY_VANITY_ALIASES.get(str(user.vanity_name).lower(), user.vanity_name)
+    return f"{NEW_APP_ORIGIN}/send/{vanity}"
+
+
+class RedirectRetiredAppMiddleware(BaseHTTPMiddleware):
+    """Send every non-send path to the Next.js ShortMail app."""
+
+    async def dispatch(self, request: Request, call_next):
+        """
+        Redirect retired pages to the new app root.
+
+        Send routes continue into the app so they can map a legacy
+        id or vanity onto /send/<vanity>. Everything else, including
+        POST handlers that used to mutate data, leaves this process.
+
+        :param request: Incoming request.
+        :param call_next: Next ASGI handler.
+        :return: Redirect or the send-route response.
+        """
+        path = request.url.path
+        if path == "/send" or path.startswith("/send/"):
+            return await call_next(request)
+        status = 301 if request.method in ("GET", "HEAD") else 308
+        return RedirectResponse(url=f"{NEW_APP_ORIGIN}/", status_code=status)
+
 
 app = FastAPI()
 app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY"))
+app.add_middleware(RedirectRetiredAppMiddleware)
 templates = Jinja2Templates(directory=here() / "shortmail" / "app" / "templates")
 app.mount(
     "/static",
@@ -471,109 +530,26 @@ async def remove_subject_heading(
     return RedirectResponse(url="/dashboard", status_code=303)
 
 
-@app.get("/send/{vanity_name}", response_class=HTMLResponse)
-async def send_shortmail(
-    request: Request, vanity_name: str, db: Session = Depends(get_db)
-):
-    """
-    Render the send shortmail form page for a specific user.
-
-    This endpoint displays a form that allows visitors to send a shortmail
-    to the user identified by their vanity name. The form includes the user's
-    subject headings and FAQs.
-
-    :param request: The incoming request object
-    :param vanity_name: The vanity name of the user to send mail to
-    :param db: The database session, obtained through dependency injection
-    :return: The rendered send shortmail template
-    :raises HTTPException: If the user is not found
-    """
-    user = db.query(User).filter(User.vanity_name == vanity_name).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    subject_headings = (
-        db.query(SubjectHeading).filter(SubjectHeading.user_id == user.id).all()
-    )
-    faqs = db.query(FAQ).filter(FAQ.user_id == user.id).all()
-
-    for faq in faqs:
-        faq.answer_html = markdown.markdown(faq.answer)
-
-    return templates.TemplateResponse(
-        request,
-        "send_shortmail.html",
-        {"user": user, "subject_headings": subject_headings, "faqs": faqs},
-    )
-
-
-@app.post("/send/{vanity_name}")
-async def process_shortmail(
+@app.api_route("/send/{identifier}", methods=["GET", "POST"])
+async def redirect_send(
     request: Request,
-    vanity_name: str,
-    sender_name: str = Form(...),
-    sender_email: str = Form(...),
-    reply_needed: str = Form(...),
-    subject: str = Form(...),
-    custom_subject: str = Form(None),
-    message: str = Form(...),
+    identifier: str,
     db: Session = Depends(get_db),
 ):
     """
-    Process a shortmail submission and send it to the recipient.
+    Redirect a legacy send URL to the Next.js hosted form.
 
-    This endpoint handles the form submission for sending a shortmail.
-    It validates the input, formats the email with appropriate tags,
-    and sends it to the recipient.
+    GET uses 301. POST uses 308 so the browser leaves this app
+    without this handler sending email. Form fields are ignored.
 
-    :param request: The incoming request object
-    :param vanity_name: Vanity name of the recipient
-    :param sender_name: Name of the sender
-    :param sender_email: Email address of the sender
-    :param reply_needed: Whether a reply is needed ("yes" or "no")
-    :param subject: Selected subject heading
-    :param custom_subject: Custom subject if "OTHER" is selected
-    :param message: The message body
-    :param db: The database session
-    :return: The rendered send result template
-    :raises HTTPException: If user not found or message too long
+    :param request: Incoming request.
+    :param identifier: Legacy vanity name or generated hash.
+    :param db: Database session.
+    :return: Redirect to the new app.
     """
-    user = db.query(User).filter(User.vanity_name == vanity_name).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    if len(message) > 500:
-        raise HTTPException(status_code=400, detail="Message exceeds 500 characters")
-
-    # Use custom subject if "OTHER" is selected
-    email_subject = custom_subject if subject == "OTHER" else subject
-
-    # Prepend reply needed tag to the subject
-    reply_tag = "[RN]" if reply_needed == "yes" else "[NRN]"
-    email_subject = f"{reply_tag} {email_subject}"
-
-    # Compose the email body
-    email_body = f"From: {sender_name} <{sender_email}>\n\n{message}"
-
-    # Send email
-    email_sent = send_email(
-        "shortmail@mail.nonlinearlabs.ai",
-        user.email,
-        sender_email,
-        email_subject,
-        email_body,
-    )
-
-    return templates.TemplateResponse(
-        request,
-        "send_result.html",
-        {
-            "email_sent": email_sent,
-            "vanity_name": user.vanity_name,
-            "display_name": user.display_name
-            or user.email,  # Fallback to email if display_name is not set
-        },
-    )
+    location = new_send_location(identifier, db)
+    status = 301 if request.method == "GET" else 308
+    return RedirectResponse(url=location, status_code=status)
 
 
 @app.post("/add_faq")

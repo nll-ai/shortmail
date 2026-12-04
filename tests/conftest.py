@@ -1,12 +1,19 @@
 """Configuration for the tests."""
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from shortmail.models import Base
-from shortmail.app.main import app, get_db
+
+os.environ.setdefault("WORKOS_API_KEY", "sk_test_not_a_real_key")
+os.environ.setdefault("WORKOS_CLIENT_ID", "client_test_not_a_real_id")
+os.environ.setdefault("SECRET_KEY", "test-session-secret")
+
+from shortmail.app.main import app
+from shortmail.models.application import Base, get_db
 
 # Use an in-memory SQLite database for testing with thread-local connections
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"

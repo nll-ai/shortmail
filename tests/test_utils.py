@@ -4,7 +4,7 @@ import pytest
 from unittest.mock import patch
 from shortmail.utils import send_email
 from sqlalchemy.orm import Session
-from shortmail.models import User
+from shortmail.models.application import User
 from shortmail.utils import (
     ensure_correct_vanity_name,
     generate_vanity_name,
