@@ -7,8 +7,59 @@ import { DAILY_SEND_CAP_DEFAULT } from "./lib/identity";
 import { SENDER_DAILY_MAX, normalizeSenderEmail, sha256Hex } from "./lib/senderProof";
 import { sessionIsLive } from "./senderProof";
 import { sortByOrder } from "./lib/order";
+import {
+  SEND_DEDUPE_TTL_MS,
+  clientDedupeKey,
+  fingerprintDedupeKey,
+  sendFingerprint,
+} from "./lib/sendDedupe";
+import type { MutationCtx } from "./_generated/server";
 
 const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * Live row for a client or fingerprint key, or null when missing/expired.
+ *
+ * :param ctx: Mutation context.
+ * :param key: Prefixed dedupe key.
+ * :param now: Current time in milliseconds.
+ */
+async function findLiveDedupe(
+  ctx: MutationCtx,
+  key: string,
+  now: number,
+) {
+  const existing = await ctx.db
+    .query("sendDedupe")
+    .withIndex("by_key", (q) => q.eq("key", key))
+    .unique();
+  if (existing && existing.expiresAt > now) return existing;
+  return null;
+}
+
+/**
+ * Remember a send so a repeat within the TTL does not schedule again.
+ *
+ * :param ctx: Mutation context.
+ * :param key: Prefixed dedupe key.
+ * :param now: Current time in milliseconds.
+ */
+async function rememberDedupe(
+  ctx: MutationCtx,
+  key: string,
+  now: number,
+): Promise<void> {
+  const existing = await ctx.db
+    .query("sendDedupe")
+    .withIndex("by_key", (q) => q.eq("key", key))
+    .unique();
+  const expiresAt = now + SEND_DEDUPE_TTL_MS;
+  if (existing) {
+    await ctx.db.patch(existing._id, { createdAt: now, expiresAt });
+    return;
+  }
+  await ctx.db.insert("sendDedupe", { key, createdAt: now, expiresAt });
+}
 
 /**
  * Public config for the hosted /send page and the embed widget.
@@ -107,6 +158,22 @@ export const submitSend = internalMutation({
     const allowed = await sessionIsLive(ctx, args.senderEmail, args.sessionSecret);
     if (!allowed) return { ok: false, reason: "email_unverified" };
 
+    const now = Date.now();
+    const fingerprint = await sendFingerprint({
+      vanity: args.vanity,
+      senderEmail: args.senderEmail,
+      subject: args.subject,
+      text: args.text,
+    });
+    const clientKey = clientDedupeKey(args.idempotencyKey);
+    if (clientKey && (await findLiveDedupe(ctx, clientKey, now))) {
+      return { ok: true };
+    }
+    const fpKey = fingerprintDedupeKey(fingerprint);
+    if (await findLiveDedupe(ctx, fpKey, now)) {
+      return { ok: true };
+    }
+
     // Advisory per-IP window (5/hour): recorded, never blocks.
     if (args.ip) {
       await bumpIpWindow(ctx, "send", args.ip, HOUR_MS, 5);
@@ -124,13 +191,17 @@ export const submitSend = internalMutation({
     const cap = await bumpVanityDailyCap(ctx, "send", args.vanity, DAILY_SEND_CAP_DEFAULT);
     if (!cap.ok) return { ok: false, reason: "daily_cap_exceeded" };
 
+    if (clientKey) await rememberDedupe(ctx, clientKey, now);
+    await rememberDedupe(ctx, fpKey, now);
+
+    const resendKey = args.idempotencyKey.trim() || fingerprint;
     await ctx.scheduler.runAfter(0, internal.emails.sendShortmailEmail, {
       ownerId: user._id,
       replyTo: args.senderEmail,
       subject: args.subject,
       html: args.html,
       text: args.text,
-      idempotencyKey: args.idempotencyKey,
+      idempotencyKey: resendKey,
     });
 
     return { ok: true };

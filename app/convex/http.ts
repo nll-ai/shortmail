@@ -184,7 +184,7 @@ http.route({
       html,
       text,
       ip,
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: fields.idempotency_key ?? "",
       sessionSecret: fields.session_secret ?? "",
     });
 
