@@ -13,6 +13,7 @@ describe("embed docs", () => {
     expect(html).not.toContain(
       "src=&quot;https://shortmail-gamma.vercel.app/widget.js&quot;",
     );
-    expect(html).toContain("DNS has not been cut over");
+    expect(html).not.toContain("DNS has not been cut over");
+    expect(html).not.toContain("FastAPI");
   });
 });

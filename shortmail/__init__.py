@@ -1,1 +1,0 @@
-"""ShortMail application."""

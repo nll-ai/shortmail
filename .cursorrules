@@ -1,10 +1,11 @@
-You are an expert in Python, pixi, HTMX, FastAPI, SQLite.
+You are an expert in TypeScript, Next.js, Convex, HTMX-style progressive
+enhancement, and FastAPI-era Python only when a file in the tree still
+uses it (the live app does not).
 
 Code Style and Structure
 
-- Write concise, technical Python code with accurate examples.
+- Write concise, technical TypeScript with accurate examples.
 - Use functional and declarative programming patterns; use classes mainly for keeping related data and methods together.
-- When using classes, prefer Pydantic models over data classes.
 - Prefer iteration and modularization over code duplication.
 - Use descriptive variable names with auxiliary verbs (e.g., isLoading, hasError).
 - Structure files: exported component, sub-components, helpers, static content, types.
@@ -14,18 +15,19 @@ Documentation
 
 - Write docstrings for all functions and classes.
 - Use inline comments for smaller details.
-- Use sphinx-style docstrings for arguments and return types.
+- Use sphinx-style docstrings for Python arguments and return types when Python remains.
 - Put type hints on all functions.
 - Don't add types to the docstrings.
 - Use semantic line breaks in docstrings.
 
 Naming Conventions
 
-- Use snake case for directories (e.g., components/auth_wizard).
-- Use snake case for variable names, function names, and file names. Use camel case for class names.
+- Use snake case for Convex modules and Python files.
+- Use camel case for TypeScript values and Pascal case for components and types.
 - Favor named exports for components.
 
 Database
 
-- Always ensure that the migration code is backwards compatible.
-- Ensure that if you make any changes to the schema, you also update the migration code to make those changes.
+- Convex schema changes belong in `app/convex/schema.ts`.
+- Convex deploys only via Vercel builds (`AGENTS.md`). Do not run
+  `npx convex deploy` against production except in an emergency.

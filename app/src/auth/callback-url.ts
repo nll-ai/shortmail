@@ -3,8 +3,8 @@ const FALLBACK = "https://shortmail-gamma.vercel.app/callback";
 /**
  * HTTPS hosts that may receive the WorkOS callback on themselves.
  *
- * Gamma stays trusted while DNS still points the canonical name at Modal.
- * Preview hosts are matched separately. Anything else uses the fallback.
+ * Gamma stays trusted for older embeds and callbacks. Preview hosts are
+ * matched separately. Anything else uses the fallback.
  */
 const TRUSTED_HTTPS_HOSTS = new Set([
   "shortmail.nonlinearlabs.ai",

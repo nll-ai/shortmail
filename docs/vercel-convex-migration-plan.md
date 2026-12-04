@@ -1,5 +1,9 @@
 # ShortMail Migration Plan v2 — FastAPI/Modal → Next.js/Vercel + Convex (+ Cloudflare test domain)
 
+> Historical plan. The Next.js/Convex app is live on
+> `shortmail.nonlinearlabs.ai`. The FastAPI/Modal tree is no longer in this
+> repository. Do not follow the “leave Modal running” instructions below.
+
 *(v2 — applied both critics' findings: security C1–C6, simplicity 1–11; see §6 for the resolved questions. Branch: `ericmjl/vercel-convex-migration` (exists, clean). Repo: `nll-ai/shortmail` (private).)*
 Sources: research reports `research/platform.md` (§refs below), `research/embed-and-dns.md` (§refs below); the announced `research/codebase.md` was **missing** — all codebase facts below were verified directly against `shortmail/app/main.py` (1055 lines), `shortmail/models/application.py`, `shortmail/utils.py`, `.env`, `.github/workflows/deploy-modal.yaml`, `deployments/app_deploy.py` on the branch.
 
